@@ -98,8 +98,14 @@ def baseline_monthly_discretionary(df=None, lookback_months=3):
     return float(recent["amount"].sum()) / span_months
 
 
-def project(scenario="normal", df=None, semester=None, today=None):
+def project(scenario="normal", df=None, semester=None, today=None,
+            expense_increase_pct=0.0, dues_delay_months=0):
     """Run a month-by-month projection for one scenario.
+
+    expense_increase_pct and dues_delay_months let the Forecast page run
+    interactive "what-if" questions (e.g. "what if expenses jump 20% and
+    dues collection is delayed 2 months?") on top of any of the three
+    baseline scenarios, instead of only the fixed scenario assumptions.
 
     Returns a dict with a per-month DataFrame and summary figures.
     """
@@ -119,7 +125,7 @@ def project(scenario="normal", df=None, semester=None, today=None):
 
     n_months = months_until_semester_end(today)
     collect_rate = params["dues_collect_rate"]
-    spend_mult = params["spend_multiplier"]
+    spend_mult = params["spend_multiplier"] * (1 + expense_increase_pct / 100)
 
     rows = []
     balance = start_balance
@@ -127,9 +133,13 @@ def project(scenario="normal", df=None, semester=None, today=None):
     cursor = today
     for i in range(n_months):
         cursor = cursor + relativedelta(months=1)
-        # dues collected this month = a fraction of what's still outstanding
-        dues_in = remaining_dues * collect_rate
-        remaining_dues -= dues_in
+        # dues collected this month = a fraction of what's still outstanding,
+        # unless we're still inside the what-if delay window
+        if i < dues_delay_months:
+            dues_in = 0.0
+        else:
+            dues_in = remaining_dues * collect_rate
+            remaining_dues -= dues_in
         income = rec_income + dues_in
         expense = rec_expense + baseline_spend * spend_mult
         net = income - expense

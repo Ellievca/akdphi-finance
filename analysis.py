@@ -327,6 +327,99 @@ def detect_anomalies(df=None, z_threshold=2.0):
 # ---------------------------------------------------------------------------
 # Financial health & report
 # ---------------------------------------------------------------------------
+def suggested_dues_per_member(df=None, semester=None):
+    """Estimate what dues *should* be, worked backward from the budget.
+
+    suggested = (total budgeted expenses - expected non-dues income) / active members
+    This tells the treasurer whether the dues amount they picked is actually
+    enough to cover what the chapter plans to spend, given other income
+    (fundraisers, sponsorships, etc.) already expected.
+    """
+    semester = semester or db.get_setting("semester_label")
+    if df is None:
+        df = load_transactions_df()
+
+    budgets = db.list_budgets(semester)
+    budget_total = float(sum(b["amount"] for b in budgets))
+    if budget_total <= 0:
+        # No budget set yet; fall back to actual expenses so far.
+        budget_total = totals(df)["expenses"]
+
+    non_dues_income = 0.0
+    if not df.empty:
+        non_dues = df[(df["type"] == "income") & (df["category"] != "Dues")]
+        non_dues_income = float(non_dues["amount"].sum())
+
+    active_members = len([m for m in db.list_members() if m["status"] == "active"])
+    if active_members == 0:
+        return {"suggested_per_member": 0.0, "budget_total": round(budget_total, 2),
+                "non_dues_income": round(non_dues_income, 2), "active_members": 0}
+
+    needed = max(budget_total - non_dues_income, 0.0)
+    return {
+        "suggested_per_member": round(needed / active_members, 2),
+        "budget_total": round(budget_total, 2),
+        "non_dues_income": round(non_dues_income, 2),
+        "active_members": active_members,
+    }
+
+
+def detect_recurring_candidates(df=None, min_occurrences=3):
+    """Find transactions that look like they repeat, but aren't set up as
+    a recurring template yet. Groups by (type, category, description) and
+    checks whether the gaps between dates and the amounts are consistent
+    with a weekly or monthly pattern.
+
+    Returns a DataFrame: type, category, description, avg_amount, frequency,
+    occurrences - ready to hand to db.add_recurring().
+    """
+    cols = ["type", "category", "description", "avg_amount", "frequency", "occurrences"]
+    if df is None:
+        df = load_transactions_df()
+    if df.empty:
+        return pd.DataFrame(columns=cols)
+
+    existing = {
+        (r["type"], r["category"], (r["description"] or "").strip().lower())
+        for r in db.list_recurring()
+    }
+
+    candidates = []
+    grouped = df.dropna(subset=["date"]).groupby(
+        ["type", "category", df["description"].fillna("").str.strip().str.lower()]
+    )
+    for (ttype, cat, desc_key), group in grouped:
+        if len(group) < min_occurrences:
+            continue
+        if (ttype, cat, desc_key) in existing:
+            continue
+        dates = sorted(group["date"].tolist())
+        gaps = [(dates[i] - dates[i - 1]).days for i in range(1, len(dates))]
+        avg_gap = sum(gaps) / len(gaps)
+        amounts = group["amount"]
+        mean_amt = amounts.mean()
+        consistent_amount = mean_amt > 0 and (amounts.std(ddof=0) / mean_amt) < 0.25
+
+        frequency = None
+        if consistent_amount and 5 <= avg_gap <= 10:
+            frequency = "weekly"
+        elif consistent_amount and 24 <= avg_gap <= 36:
+            frequency = "monthly"
+        if frequency:
+            candidates.append({
+                "type": ttype,
+                "category": cat,
+                "description": group["description"].iloc[-1] or "",
+                "avg_amount": round(mean_amt, 2),
+                "frequency": frequency,
+                "occurrences": len(group),
+            })
+
+    if not candidates:
+        return pd.DataFrame(columns=cols)
+    return pd.DataFrame(candidates, columns=cols).sort_values("occurrences", ascending=False).reset_index(drop=True)
+
+
 def health_assessment(df=None, semester=None):
     """Return a simple, explainable health verdict for the chapter."""
     if df is None:

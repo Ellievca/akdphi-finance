@@ -94,6 +94,12 @@ def seed():
         ("2026-03-22", 150, "Venue/Travel", "Gas & transport for service event"),
         ("2026-01-30", 110, "Supplies", "Chapter t-shirt deposit"),
         ("2026-02-27", 95, "Philanthropy", "Philanthropy event materials"),
+        # Recurring-looking pattern that hasn't been set up as a recurring
+        # template yet, so the "Suggested recurring items" detector has
+        # something to find in the demo data.
+        ("2026-01-08", 25, "Supplies", "Chapter room cleaning supplies"),
+        ("2026-02-05", 27, "Supplies", "Chapter room cleaning supplies"),
+        ("2026-03-04", 24, "Supplies", "Chapter room cleaning supplies"),
     ]
     for d, amt, cat, desc in expenses:
         db.add_transaction(d, "expense", amt, cat, desc, source="manual")

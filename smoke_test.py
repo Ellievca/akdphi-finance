@@ -31,6 +31,12 @@ for w in analysis.budget_warnings(df=df):
 print("\n--- ANOMALIES ---")
 print(analysis.detect_anomalies(df).to_string(index=False))
 
+print("\n--- SUGGESTED DUES PER MEMBER ---")
+print(analysis.suggested_dues_per_member(df=df))
+
+print("\n--- RECURRING CANDIDATES ---")
+print(analysis.detect_recurring_candidates(df).to_string(index=False))
+
 print("\n--- HEALTH ---")
 print(analysis.health_assessment(df=df))
 
@@ -40,6 +46,10 @@ for name, res in forecasting.all_scenarios(df=df).items():
           f"({res['months']} mo)")
 print("runway:", forecasting.runway_months(df))
 print("end-of-month:", forecasting.end_of_month_balance(df=df))
+
+print("\n--- WHAT-IF (normal, +20% expenses, dues delayed 2mo) ---")
+whatif = forecasting.project("normal", df=df, expense_increase_pct=20, dues_delay_months=2)
+print("ending balance:", whatif["ending_balance"])
 
 print("\n--- RECOMMENDATIONS ---")
 for r in forecasting.recommendations(df=df):

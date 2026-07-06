@@ -17,15 +17,20 @@ Built with **Python + Streamlit** (dashboard), **SQLite** (storage),
 - **Transactions** — add / edit / delete, with **auto-categorization** from the
   description. CSV import and export.
 - **Members & Dues** — per-member dues owed / paid / outstanding, record
-  payments, see who still owes.
+  payments, see who still owes, and a **suggested dues amount** worked
+  backward from the budget (total budgeted expenses minus expected non-dues
+  income, split across active members).
 - **Budget vs. Actual** — set a budget per category and get warnings when
   spending nears or passes the limit.
 - **Forecast** — month-by-month projection to the end of the semester under
-  **optimistic / normal / conservative** scenarios, runway estimate, and
-  prioritized action recommendations. Adapted from the Wealthfront Path
-  cash-flow methodology.
+  **optimistic / normal / conservative** scenarios, runway estimate,
+  prioritized action recommendations, and an interactive **"What if...?"**
+  panel (slide expenses up or delay dues collection to stress-test the plan).
+  Adapted from the Wealthfront Path cash-flow methodology.
 - **Recurring** — define repeating income (e.g., weekly fundraiser) and
-  expenses (e.g., monthly HQ fees) that feed the forecast.
+  expenses (e.g., monthly HQ fees) that feed the forecast, plus
+  **auto-detected suggestions** for recurring items found in your
+  transaction history that you haven't set up yet.
 - **Settings** — starting balance, semester dates, default dues, warning level.
 
 ---

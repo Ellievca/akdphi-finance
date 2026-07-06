@@ -45,6 +45,14 @@ def money(x):
         return "$0.00"
 
 
+def md_safe(text):
+    """Escape '$' before showing analysis/forecasting text through Streamlit's
+    markdown-rendering widgets (warning/error/info/caption). Without this,
+    Streamlit treats text between two '$' as LaTeX math and mangles any
+    message with two or more dollar amounts (e.g. "spent $75 of $50")."""
+    return text.replace("$", "\\$")
+
+
 def semester():
     return db.get_setting("semester_label", "This Semester")
 
@@ -72,6 +80,7 @@ def page_dashboard():
     health = analysis.health_assessment(df=df)
     dues = analysis.dues_collection_summary(df=df)
 
+    st.caption(f"All totals below are for {semester()} (every transaction currently in the database).")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Current Balance", money(bal))
     c2.metric("Total Income", money(t["income"]))
@@ -84,9 +93,9 @@ def page_dashboard():
         with st.container(border=True):
             st.subheader("\u26A0\uFE0F Warnings & notes")
             for w in warnings:
-                st.warning(w)
+                st.warning(md_safe(w))
             for i in health["issues"]:
-                st.info(i)
+                st.info(md_safe(i))
 
     st.divider()
     left, right = st.columns(2)
@@ -121,9 +130,11 @@ def page_dashboard():
         st.subheader("Dues collection")
         st.progress(min(dues["pct_collected"] / 100, 1.0),
                     text=f"{dues['pct_collected']:.0f}% collected")
-        st.write(f"Collected {money(dues['collected'])} of {money(dues['expected'])} "
-                 f"\u2022 {money(dues['outstanding'])} outstanding "
-                 f"\u2022 {dues['members_paid']}/{dues['members_total']} paid in full")
+        st.write(md_safe(
+            f"Collected {money(dues['collected'])} of {money(dues['expected'])} "
+            f"\u2022 {money(dues['outstanding'])} outstanding "
+            f"\u2022 {dues['members_paid']}/{dues['members_total']} paid in full"
+        ))
     with canom:
         st.subheader("Flagged transactions")
         anomalies = analysis.detect_anomalies(df)
@@ -250,6 +261,20 @@ def page_members():
     c3.metric("Outstanding", money(summary["outstanding"]))
     c4.metric("Paid in full", f"{summary['members_paid']}/{summary['members_total']}")
 
+    suggestion = analysis.suggested_dues_per_member(df=df)
+    if suggestion["active_members"] > 0:
+        current_dues = float(db.get_setting("default_dues", "0") or 0)
+        with st.container(border=True):
+            st.markdown("Suggested dues per member (to cover the budget)")
+            sc1, sc2 = st.columns(2)
+            sc1.metric("Suggested per member", money(suggestion["suggested_per_member"]))
+            sc2.metric("Current default dues", money(current_dues))
+            st.caption(md_safe(
+                f"Based on {money(suggestion['budget_total'])} budgeted expenses "
+                f"minus {money(suggestion['non_dues_income'])} expected from other "
+                f"income, split across {suggestion['active_members']} active members."
+            ))
+
     with st.expander("\u2795 Add a member"):
         with st.form("add_member", clear_on_submit=True):
             name = st.text_input("Name")
@@ -315,7 +340,7 @@ def page_budget():
         st.caption("No budget or spending data yet.")
 
     for w in analysis.budget_warnings(df=df):
-        st.warning(w)
+        st.warning(md_safe(w))
 
     st.subheader("Set or update a budget")
     cats = sorted(set(list(analysis.CATEGORY_RULES.keys()) + ["Uncategorized"]))
@@ -353,6 +378,7 @@ def page_forecast():
             fig.add_scatter(x=proj["month"], y=proj["balance"],
                             mode="lines+markers", name=name.capitalize())
     fig.update_layout(height=400, margin=dict(t=10), yaxis_title="Projected balance ($)")
+    fig.update_xaxes(dtick="M1", tickformat="%b %Y")
     st.plotly_chart(fig, use_container_width=True)
 
     st.subheader("Scenario comparison")
@@ -371,11 +397,36 @@ def page_forecast():
     st.subheader("Recommended actions")
     for r in forecasting.recommendations(df=df):
         if r.startswith("HIGH"):
-            st.error(r)
+            st.error(md_safe(r))
         elif r.startswith("MEDIUM"):
-            st.warning(r)
+            st.warning(md_safe(r))
         else:
-            st.info(r)
+            st.info(md_safe(r))
+
+    st.divider()
+    st.subheader("What if...?")
+    st.caption("Stress-test the normal scenario against a specific risk.")
+    c1, c2 = st.columns(2)
+    exp_pct = c1.slider("Expenses increase by (%)", 0, 100, 0, step=5)
+    delay_mo = c2.slider("Dues collection delayed by (months)", 0, 4, 0)
+    whatif = forecasting.project("normal", df=df, expense_increase_pct=exp_pct,
+                                 dues_delay_months=delay_mo)
+    wc1, wc2 = st.columns(2)
+    wc1.metric("End-of-semester balance (what-if)", money(whatif["ending_balance"]),
+              delta=money(whatif["ending_balance"] - scenarios["normal"]["ending_balance"]))
+    if not whatif["projection"].empty:
+        fig = go.Figure()
+        fig.add_scatter(x=scenarios["normal"]["projection"]["month"],
+                        y=scenarios["normal"]["projection"]["balance"],
+                        mode="lines+markers", name="Normal (baseline)")
+        fig.add_scatter(x=whatif["projection"]["month"], y=whatif["projection"]["balance"],
+                        mode="lines+markers", name="What-if")
+        fig.update_layout(height=320, margin=dict(t=10), yaxis_title="Projected balance ($)")
+        fig.update_xaxes(dtick="M1", tickformat="%b %Y")
+        wc2.plotly_chart(fig, use_container_width=True)
+    if whatif["ending_balance"] < 0:
+        st.error("Under this what-if, the chapter would run out of money before "
+                 "the end of the semester.")
 
 
 # ===========================================================================
@@ -400,17 +451,41 @@ def page_recurring():
                 st.rerun()
 
     items = db.list_recurring()
-    if not items:
+    if items:
+        st.dataframe(pd.DataFrame(items)[["id", "type", "amount", "category",
+                                         "description", "frequency", "active"]],
+                     hide_index=True, use_container_width=True)
+        rid = st.selectbox("Select id to remove", [i["id"] for i in items])
+        if st.button("Delete recurring item"):
+            db.delete_recurring(int(rid))
+            st.warning("Deleted.")
+            st.rerun()
+    else:
         st.caption("No recurring items yet.")
-        return
-    st.dataframe(pd.DataFrame(items)[["id", "type", "amount", "category",
-                                     "description", "frequency", "active"]],
-                 hide_index=True, use_container_width=True)
-    rid = st.selectbox("Select id to remove", [i["id"] for i in items])
-    if st.button("Delete recurring item"):
-        db.delete_recurring(int(rid))
-        st.warning("Deleted.")
-        st.rerun()
+
+    st.divider()
+    st.subheader("Suggested recurring items")
+    st.caption("Detected from transactions that repeat with a similar amount "
+              "roughly every week or month, but aren't set up above yet.")
+    df = analysis.load_transactions_df()
+    candidates = analysis.detect_recurring_candidates(df)
+    if candidates.empty:
+        st.caption("Nothing detected yet. Add a few more matching transactions "
+                  "for this to kick in.")
+    else:
+        for i, r in candidates.iterrows():
+            with st.container(border=True):
+                cols = st.columns([3, 1])
+                cols[0].write(
+                    f"**{r['description'] or r['category']}** — {r['type']}, "
+                    f"{money(r['avg_amount'])} {r['frequency']} "
+                    f"({r['occurrences']} times seen)"
+                )
+                if cols[1].button("Add as recurring", key=f"add_rec_{i}"):
+                    db.add_recurring(r["type"], r["avg_amount"], r["category"],
+                                     r["description"], frequency=r["frequency"])
+                    st.success("Added.")
+                    st.rerun()
 
 
 # ===========================================================================
